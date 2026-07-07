@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Clock, DollarSign, RefreshCw, Scissors } from 'lucide-react';
+import { Calendar, Clock, DollarSign, RefreshCw, Scissors, Phone } from 'lucide-react';
 import { Agendamento } from '../types';
+import { Alert, Button, Card, CardHeader, EmptyState, Loading, StatusBadge } from './ui';
+import { formatarData, formatarPreco, hojeLocal } from '../lib/datas';
 
 interface PainelBarbeiroProps {
   token: string;
@@ -12,7 +14,7 @@ export default function PainelBarbeiro({ token, barbeiroPerfilId, nomeBarbeiro }
   const [agendamentos, setAgendamentos] = useState<Agendamento[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [dataSelecionada, setDataSelecionada] = useState(new Date().toISOString().split('T')[0]);
+  const [dataSelecionada, setDataSelecionada] = useState(hojeLocal());
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
 
   const carregarAgenda = async () => {
@@ -22,11 +24,11 @@ export default function PainelBarbeiro({ token, barbeiroPerfilId, nomeBarbeiro }
       const res = await fetch(`/api/agendamentos?data=${dataSelecionada}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error('Falha ao carregar agendamentos.');
+      if (!res.ok) throw new Error('Falha ao carregar a agenda.');
       const data = await res.json();
       setAgendamentos(data);
     } catch (err: any) {
-      setError(err.message || 'Erro ao carregar dados da agenda.');
+      setError(err.message || 'Erro ao carregar a agenda.');
     } finally {
       setLoading(false);
     }
@@ -39,13 +41,14 @@ export default function PainelBarbeiro({ token, barbeiroPerfilId, nomeBarbeiro }
   }, [dataSelecionada, barbeiroPerfilId]);
 
   const alterarStatus = async (id: string, novoStatus: string) => {
-    const originalAgendamentos = [...agendamentos];
+    const originais = [...agendamentos];
 
-    // Optimistic status update for instant visual feedback and stats recalculation
+    // Atualização otimista para resposta visual imediata
     setUpdatingIds((prev) => ({ ...prev, [id]: true }));
     setAgendamentos((prev) =>
-      prev.map((ag) => (ag.id === id ? { ...ag, status: novoStatus } : ag))
+      prev.map((ag) => (ag.id === id ? { ...ag, status: novoStatus as Agendamento['status'] } : ag))
     );
+    setError('');
 
     try {
       const res = await fetch(`/api/agendamentos/${id}/status`, {
@@ -59,15 +62,12 @@ export default function PainelBarbeiro({ token, barbeiroPerfilId, nomeBarbeiro }
 
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Erro ao atualizar status.');
-        // Rollback state to original
-        setAgendamentos(originalAgendamentos);
-        return;
+        setError(data.error || 'Erro ao atualizar o status.');
+        setAgendamentos(originais);
       }
-    } catch (err) {
-      alert('Erro de conexão ao atualizar status.');
-      // Rollback state to original
-      setAgendamentos(originalAgendamentos);
+    } catch {
+      setError('Erro de conexão ao atualizar o status.');
+      setAgendamentos(originais);
     } finally {
       setUpdatingIds((prev) => {
         const copy = { ...prev };
@@ -77,200 +77,174 @@ export default function PainelBarbeiro({ token, barbeiroPerfilId, nomeBarbeiro }
     }
   };
 
-  // Estatísticas Rápidas do Dia do Barbeiro
-  const agendamentosAtivos = agendamentos.filter((a) => ['CONFIRMADO', 'CONCLUIDO'].includes(a.status));
-  const faturamentoEstimado = agendamentosAtivos.reduce((s, a) => s + (a.precoPago || a.servico.preco || 0), 0);
+  // Estatísticas do dia
+  const agendamentosAtivos = agendamentos.filter((a) => ['CONFIRMADO', 'CONCLUIDO', 'PENDENTE'].includes(a.status));
+  const faturamentoEstimado = agendamentos
+    .filter((a) => ['CONFIRMADO', 'CONCLUIDO'].includes(a.status))
+    .reduce((s, a) => s + (a.precoPago || a.servico.preco || 0), 0);
   const totalConcluido = agendamentos.filter((a) => a.status === 'CONCLUIDO').length;
 
   return (
-    <div className="space-y-6 selection:bg-orange-500 selection:text-black">
-      
-      {/* HEADER WIDGETS DO DIA */}
+    <div className="space-y-6">
+
+      {/* Resumo do dia */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        
-        {/* Atendimentos do Dia */}
-        <div className="bg-[#121212] border border-[#222222] p-5 rounded-xl flex items-center justify-between shadow-lg">
+        <Card className="flex items-center justify-between">
           <div>
-            <span className="text-[9px] text-neutral-400 font-black uppercase tracking-widest">Cortes Marcados</span>
-            <h4 className="text-2xl font-black mt-1 text-white">{agendamentosAtivos.length}</h4>
-            <p className="text-[10px] text-neutral-500 mt-1 font-bold uppercase tracking-wider">{totalConcluido} CONCLUÍDOS</p>
+            <span className="text-[9px] text-neutral-500 font-black uppercase tracking-widest">Atendimentos do dia</span>
+            <h4 className="text-2xl font-bold mt-1 text-white font-display">{agendamentosAtivos.length}</h4>
+            <p className="text-[10px] text-neutral-500 mt-1 font-bold uppercase tracking-wider">{totalConcluido} concluídos</p>
           </div>
-          <div className="p-3 bg-[#1A1A1A] border border-[#262626] rounded-xl text-orange-500 shadow-md">
+          <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-xl text-orange-500">
             <Scissors className="h-5 w-5" />
           </div>
-        </div>
+        </Card>
 
-        {/* Faturamento Estimado */}
-        <div className="bg-[#121212] border border-[#222222] p-5 rounded-xl flex items-center justify-between shadow-lg">
+        <Card className="flex items-center justify-between">
           <div>
-            <span className="text-[9px] text-neutral-400 font-black uppercase tracking-widest">Retorno do Dia</span>
-            <h4 className="text-2xl font-black mt-1 text-orange-500">R$ {faturamentoEstimado.toFixed(2)}</h4>
-            <p className="text-[10px] text-neutral-500 mt-1 font-bold uppercase tracking-wider">CONFIRMADOS/CONCLUÍDOS</p>
+            <span className="text-[9px] text-neutral-500 font-black uppercase tracking-widest">Retorno do dia</span>
+            <h4 className="text-2xl font-bold mt-1 text-orange-500 font-display">{formatarPreco(faturamentoEstimado)}</h4>
+            <p className="text-[10px] text-neutral-500 mt-1 font-bold uppercase tracking-wider">Confirmados + concluídos</p>
           </div>
-          <div className="p-3 bg-[#1A1A1A] border border-[#262626] rounded-xl text-orange-500 shadow-md">
+          <div className="p-3 bg-orange-500/10 border border-orange-500/20 rounded-xl text-orange-500">
             <DollarSign className="h-5 w-5" />
           </div>
-        </div>
+        </Card>
 
-        {/* Seletor de Data */}
-        <div className="bg-[#121212] border border-[#222222] p-5 rounded-xl space-y-2 shadow-lg">
-          <span className="text-[9px] text-neutral-400 font-black uppercase tracking-widest block">Calendário de Escala</span>
-          <div className="flex items-center gap-2 bg-[#1A1A1A] px-3.5 py-2.5 rounded-xl border border-[#262626] text-xs transition focus-within:border-orange-500">
-            <Calendar className="h-4 w-4 text-orange-500" />
+        <Card className="space-y-2.5">
+          <span className="text-[9px] text-neutral-500 font-black uppercase tracking-widest block">Ver agenda do dia</span>
+          <div className="flex items-center gap-2 bg-[#1A1A1A] px-3.5 py-2.5 rounded-xl border border-[#262626] text-xs transition-colors focus-within:border-orange-500">
+            <Calendar className="h-4 w-4 text-orange-500 shrink-0" />
             <input
               type="date"
               value={dataSelecionada}
               onChange={(e) => setDataSelecionada(e.target.value)}
-              className="bg-transparent focus:outline-none text-white w-full font-mono font-bold cursor-pointer"
+              className="bg-transparent focus:outline-none text-white w-full font-semibold cursor-pointer"
             />
           </div>
-        </div>
+        </Card>
       </div>
 
-      {/* AGENDA DIÁRIA */}
-      <div className="bg-[#121212] border border-[#222222] rounded-xl p-5 shadow-lg space-y-4">
-        <div className="flex justify-between items-center border-b border-[#222222] pb-3">
-          <h4 className="font-black text-white text-xs flex items-center gap-2 uppercase tracking-widest">
-            <Clock className="h-4 w-4 text-orange-500" />
-            Agenda — {nomeBarbeiro} ({dataSelecionada.split('-').reverse().join('/')})
-          </h4>
-          <button
-            onClick={carregarAgenda}
-            className="p-2 bg-[#1A1A1A] hover:bg-[#222222] rounded-xl border border-[#262626] text-neutral-400 hover:text-orange-500 transition shadow-sm cursor-pointer"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
-        </div>
+      {/* Agenda do dia */}
+      <Card>
+        <CardHeader
+          icon={Clock}
+          title={`Agenda de ${nomeBarbeiro.split(' ')[0]} — ${formatarData(dataSelecionada)}`}
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={RefreshCw}
+              onClick={carregarAgenda}
+              title="Recarregar agenda"
+              aria-label="Recarregar agenda"
+            />
+          }
+        />
 
-        {error && (
-          <div className="p-3 bg-red-950/20 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-            {error}
-          </div>
-        )}
+        <div className="space-y-4">
+          {error && <Alert tipo="erro" onClose={() => setError('')}>{error}</Alert>}
 
-        {loading ? (
-          <div className="text-center py-12 text-neutral-500 text-xs flex justify-center items-center gap-2 font-semibold">
-            <RefreshCw className="animate-spin h-4 w-4 text-orange-500" /> Atualizando agenda...
-          </div>
-        ) : agendamentos.length === 0 ? (
-          <div className="text-center py-12 text-neutral-500 text-xs italic">
-            Nenhum agendamento marcado para esta data.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {agendamentos.map((ag) => (
-              <div
-                key={ag.id}
-                className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all duration-300 ease-in-out ${
-                  ag.status === 'CONCLUIDO'
-                    ? 'bg-[#1A1A1A]/40 border-[#222222] opacity-60'
-                    : ag.status === 'CANCELADO'
-                    ? 'bg-[#1A1A1A]/20 border-[#222222] opacity-40 line-through'
-                    : ag.status === 'FALTOU'
-                    ? 'bg-[#1A1A1A]/50 border-red-500/10 opacity-70'
-                    : ag.status === 'CONFIRMADO'
-                    ? 'bg-[#1A1A1A] border-sky-500/10 shadow-sky-500/5 shadow-md'
-                    : 'bg-[#1A1A1A] border-[#222222] hover:border-orange-500/20 shadow-md'
-                }`}
-              >
-                
-                {/* Info Cliente e Horário */}
-                <div className="flex items-start gap-4">
-                  <div className="bg-[#121212] border border-[#262626] text-orange-500 font-mono font-black text-center px-4 py-2.5 rounded-xl shrink-0 shadow-sm">
-                    <span className="block text-sm">{ag.horario}</span>
-                    <span className="block text-[8px] text-neutral-500 uppercase tracking-widest font-black mt-0.5">Hora</span>
-                  </div>
-                  
-                  <div className="space-y-1.5">
-                    <h5 className="font-bold text-white text-xs">{ag.cliente.nome}</h5>
-                    <p className="text-[10px] text-neutral-400 font-mono font-semibold">📞 {ag.cliente.telefone || 'Sem telefone'}</p>
-                    <div className="flex items-center flex-wrap gap-2 pt-1">
-                      <span className="text-[8px] font-black text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-0.5 rounded uppercase tracking-wider">{ag.servico.nome}</span>
-                      <span className="text-neutral-600">•</span>
-                      <span className="text-[10px] text-neutral-400 font-semibold font-sans">⏱ {ag.servico.duracao} min</span>
-                      <span className="text-neutral-600">•</span>
-                      <span className="text-[10px] text-orange-500 font-black font-sans">R$ {ag.servico.preco.toFixed(2)}</span>
-                    </div>
-                    {ag.observacoes && (
-                      <div className="bg-[#121212] border border-[#222222] p-2.5 rounded-xl text-[10px] text-neutral-400 italic">
-                        Obs: "{ag.observacoes}"
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Status e Ações */}
-                <div className="flex items-center gap-3 shrink-0 self-end md:self-center">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border flex items-center gap-1.5 transition-all duration-300 ${
-                      ag.status === 'CONCLUIDO'
-                        ? 'bg-orange-500/15 text-orange-400 border border-orange-500/30'
-                        : ag.status === 'CONFIRMADO'
-                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                        : ag.status === 'PENDENTE'
-                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                        : ag.status === 'FALTOU'
-                        ? 'bg-rose-950/20 text-rose-400 border border-rose-500/20'
-                        : 'bg-red-500/10 text-red-400 border border-red-500/20'
+          {loading ? (
+            <Loading label="Atualizando agenda..." />
+          ) : agendamentos.length === 0 ? (
+            <EmptyState
+              icon={Calendar}
+              title="Nenhum agendamento nesta data"
+              description="Quando um cliente marcar horário com você para este dia, ele aparecerá aqui."
+            />
+          ) : (
+            <div className="space-y-3">
+              {agendamentos.map((ag) => {
+                const encerrado = ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
+                return (
+                  <div
+                    key={ag.id}
+                    className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+                      ag.status === 'CANCELADO'
+                        ? 'bg-[#1A1A1A]/20 border-[#222222] opacity-40'
+                        : encerrado
+                        ? 'bg-[#1A1A1A]/40 border-[#222222] opacity-70'
+                        : 'bg-[#1A1A1A] border-[#242424] hover:border-orange-500/25'
                     }`}
                   >
-                    {updatingIds[ag.id] && (
-                      <RefreshCw className="animate-spin h-2.5 w-2.5 text-orange-500 shrink-0" />
-                    )}
-                    {ag.status}
-                  </span>
+                    {/* Horário + cliente */}
+                    <div className="flex items-start gap-4">
+                      <div className="bg-[#121212] border border-[#262626] text-orange-500 font-display font-bold text-center px-4 py-2.5 rounded-xl shrink-0">
+                        <span className="block text-base leading-none">{ag.horario}</span>
+                        <span className="block text-[8px] text-neutral-500 uppercase tracking-widest font-black mt-1.5">Horário</span>
+                      </div>
 
-                  {ag.status !== 'CONCLUIDO' && ag.status !== 'CANCELADO' && (
-                    <div className="flex gap-2">
-                      {ag.status === 'PENDENTE' && (
-                        <button
-                          disabled={updatingIds[ag.id]}
-                          onClick={() => alterarStatus(ag.id, 'CONFIRMADO')}
-                          className={`px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-black rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-md ${
-                            updatingIds[ag.id] ? 'opacity-50 cursor-not-allowed' : ''
-                          }`}
-                        >
-                          Confirmar
-                        </button>
-                      )}
-                      <button
-                        disabled={updatingIds[ag.id]}
-                        onClick={() => alterarStatus(ag.id, 'CONCLUIDO')}
-                        className={`px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-black rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-md ${
-                          updatingIds[ag.id] ? 'opacity-50 cursor-not-allowed' : ''
-                        }`}
-                      >
-                        Concluir
-                      </button>
-                      <button
-                        disabled={updatingIds[ag.id]}
-                        onClick={() => alterarStatus(ag.id, 'FALTOU')}
-                        className={`px-3 py-1.5 bg-[#121212] hover:bg-[#1A1A1A] border border-[#262626] text-red-400 hover:text-red-350 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
-                          updatingIds[ag.id] ? 'opacity-50 cursor-not-allowed' : ''
-                        }`}
-                        title="Falta de comparência"
-                      >
-                        Faltou
-                      </button>
-                      <button
-                        disabled={updatingIds[ag.id]}
-                        onClick={() => alterarStatus(ag.id, 'CANCELADO')}
-                        className={`px-3 py-1.5 bg-[#121212] hover:bg-[#1A1A1A] border border-red-500/20 text-red-400 hover:text-red-350 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
-                          updatingIds[ag.id] ? 'opacity-50 cursor-not-allowed' : ''
-                        }`}
-                      >
-                        Cancelar
-                      </button>
+                      <div className="space-y-1.5 min-w-0">
+                        <h5 className="font-bold text-white text-sm">{ag.cliente.nome}</h5>
+                        <p className="text-[10px] text-neutral-400 font-semibold flex items-center gap-1.5">
+                          <Phone className="h-3 w-3 shrink-0" /> {ag.cliente.telefone || 'Sem telefone'}
+                        </p>
+                        <div className="flex items-center flex-wrap gap-x-3 gap-y-1 pt-0.5 text-[11px]">
+                          <span className="font-bold text-neutral-200">{ag.servico.nome}</span>
+                          <span className="text-neutral-600">·</span>
+                          <span className="text-neutral-400 font-semibold">{ag.servico.duracao} min</span>
+                          <span className="text-neutral-600">·</span>
+                          <span className="text-orange-500 font-black">{formatarPreco(ag.servico.preco)}</span>
+                        </div>
+                        {ag.observacoes && (
+                          <p className="bg-[#121212] border border-[#222222] px-3 py-2 rounded-lg text-[11px] text-neutral-400 leading-relaxed">
+                            "{ag.observacoes}"
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
 
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                    {/* Status + ações */}
+                    <div className="flex items-center flex-wrap gap-2.5 shrink-0 self-end md:self-center">
+                      <StatusBadge status={ag.status} />
 
+                      {!encerrado && (
+                        <div className="flex flex-wrap gap-2">
+                          {ag.status === 'PENDENTE' && (
+                            <Button
+                              variant="success"
+                              size="sm"
+                              disabled={updatingIds[ag.id]}
+                              onClick={() => alterarStatus(ag.id, 'CONFIRMADO')}
+                            >
+                              Confirmar
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            disabled={updatingIds[ag.id]}
+                            onClick={() => alterarStatus(ag.id, 'CONCLUIDO')}
+                          >
+                            Concluir
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={updatingIds[ag.id]}
+                            onClick={() => alterarStatus(ag.id, 'FALTOU')}
+                            title="Cliente não compareceu"
+                          >
+                            Faltou
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={updatingIds[ag.id]}
+                            onClick={() => alterarStatus(ag.id, 'CANCELADO')}
+                          >
+                            Cancelar
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Card>
     </div>
   );
 }

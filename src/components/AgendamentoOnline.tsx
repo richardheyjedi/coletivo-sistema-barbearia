@@ -1,18 +1,49 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Clock, MessageSquare, Check, Sparkles, RefreshCw, X, BellRing } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  MessageSquare,
+  Check,
+  RefreshCw,
+  X,
+  CheckCircle2,
+  Scissors,
+  User,
+} from 'lucide-react';
 import { Barbeiro, Servico, Agendamento } from '../types';
+import { Alert, Button, Card, CardHeader, EmptyState, Loading, StatusBadge } from './ui';
+import { formatarData, formatarPreco, hojeLocal, horaLocal } from '../lib/datas';
 
 interface AgendamentoOnlineProps {
   token: string;
+}
+
+interface ConfirmacaoInfo {
+  servico: string;
+  barbeiro: string;
+  data: string;
+  horario: string;
+  preco: number;
+  remarcado: boolean;
+}
+
+function PassoTitulo({ numero, children }: { numero: number; children: React.ReactNode }) {
+  return (
+    <h4 className="font-black text-white flex items-center gap-2.5 uppercase tracking-widest text-[10px]">
+      <span className="h-6 w-6 bg-orange-500/10 border border-orange-500/30 rounded-lg flex items-center justify-center text-[10px] text-orange-500 font-black shrink-0">
+        {numero}
+      </span>
+      {children}
+    </h4>
+  );
 }
 
 export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
   const [barbeiros, setBarbeiros] = useState<Barbeiro[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
-  // Estados do Agendador (Wizard)
+  // Wizard de agendamento
   const [selectedBarbeiro, setSelectedBarbeiro] = useState<Barbeiro | null>(null);
   const [selectedServico, setSelectedServico] = useState<Servico | null>(null);
   const [dataSelecionada, setDataSelecionada] = useState('');
@@ -20,27 +51,27 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
   const [selectedHorario, setSelectedHorario] = useState('');
   const [observacoes, setObservacoes] = useState('');
   const [carregandoSlots, setCarregandoSlots] = useState(false);
+  const [enviando, setEnviando] = useState(false);
 
-  // Histórico de Agendamentos do Cliente
+  // Histórico do usuário
   const [meusAgendamentos, setMeusAgendamentos] = useState<Agendamento[]>([]);
   const [carregandoHistorico, setCarregandoHistorico] = useState(false);
   const [activeTab, setActiveTab] = useState<'agendar' | 'historico'>('agendar');
   const [filterHistorico, setFilterHistorico] = useState<'todos' | 'futuros' | 'passados'>('todos');
 
-  // Controle de Edição de Agendamento
+  // Edição de agendamento existente
   const [editingAgendamento, setEditingAgendamento] = useState<Agendamento | null>(null);
 
-  // Lembrete Simulado Ativo
-  const [notificacaoAtiva, setNotificacaoAtiva] = useState<any | null>(null);
+  // Confirmação do último agendamento realizado
+  const [confirmacao, setConfirmacao] = useState<ConfirmacaoInfo | null>(null);
 
   const carregarBarbeiros = async () => {
     setLoading(true);
     setError('');
     try {
       const res = await fetch('/api/barbeiros');
-      if (!res.ok) throw new Error('Erro ao listar barbeiros.');
-      const data = await res.json();
-      setBarbeiros(data);
+      if (!res.ok) throw new Error('Erro ao listar os barbeiros.');
+      setBarbeiros(await res.json());
     } catch (err: any) {
       setError(err.message || 'Falha de conexão.');
     } finally {
@@ -55,11 +86,10 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setMeusAgendamentos(data);
+        setMeusAgendamentos(await res.json());
       }
-    } catch (err) {
-      console.error('Erro ao buscar histórico.');
+    } catch {
+      // silencioso: o histórico tenta de novo no clique da aba
     } finally {
       setCarregandoHistorico(false);
     }
@@ -70,7 +100,7 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
     carregarHistorico();
   }, []);
 
-  // Recalcular slots sempre que barbeiro, serviço ou data mudarem
+  // Recalcular slots quando barbeiro, serviço ou data mudarem
   useEffect(() => {
     const buscarSlotsDisponiveis = async () => {
       if (!selectedBarbeiro || !selectedServico || !dataSelecionada) {
@@ -79,28 +109,22 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
       }
 
       setCarregandoSlots(true);
-      // Mantém o horário se estiver editando e for o original, senão limpa
-      if (!editingAgendamento || editingAgendamento.data !== dataSelecionada || editingAgendamento.barbeiroId !== selectedBarbeiro.id) {
+      // Mantém o horário se estiver editando o mesmo dia/barbeiro; senão limpa
+      if (
+        !editingAgendamento ||
+        editingAgendamento.data !== dataSelecionada ||
+        editingAgendamento.barbeiroId !== selectedBarbeiro.id
+      ) {
         setSelectedHorario('');
       }
 
       try {
-        const localDate = new Date();
-        const year = localDate.getFullYear();
-        const month = String(localDate.getMonth() + 1).padStart(2, '0');
-        const day = String(localDate.getDate()).padStart(2, '0');
-        const localDateStr = `${year}-${month}-${day}`;
-
-        const hours = String(localDate.getHours()).padStart(2, '0');
-        const minutes = String(localDate.getMinutes()).padStart(2, '0');
-        const localTimeStr = `${hours}:${minutes}`;
-
         const queryParams = new URLSearchParams({
           barbeiroId: selectedBarbeiro.id,
           servicoId: selectedServico.id,
           data: dataSelecionada,
-          clienteData: localDateStr,
-          clienteHora: localTimeStr,
+          clienteData: hojeLocal(),
+          clienteHora: horaLocal(),
         });
 
         if (editingAgendamento) {
@@ -108,19 +132,22 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
         }
 
         const res = await fetch(`/api/agendamentos/slots?${queryParams.toString()}`);
-        if (!res.ok) throw new Error('Erro ao buscar slots livres.');
+        if (!res.ok) throw new Error('Erro ao buscar os horários livres.');
         const data = await res.json();
-        
-        let slots = data.slots || [];
-        // Se estivermos editando o agendamento original na mesma data e barbeiro, reinserir o horário atual se não colidir
-        if (editingAgendamento && editingAgendamento.data === dataSelecionada && editingAgendamento.barbeiroId === selectedBarbeiro.id) {
-          if (!slots.includes(editingAgendamento.horario)) {
-            slots = [...slots, editingAgendamento.horario].sort();
-          }
+
+        let slots: string[] = data.slots || [];
+        // Ao editar no mesmo dia/barbeiro, reinsere o horário original na grade
+        if (
+          editingAgendamento &&
+          editingAgendamento.data === dataSelecionada &&
+          editingAgendamento.barbeiroId === selectedBarbeiro.id &&
+          !slots.includes(editingAgendamento.horario)
+        ) {
+          slots = [...slots, editingAgendamento.horario].sort();
         }
-        
+
         setSlotsLivres(slots);
-      } catch (err) {
+      } catch {
         setSlotsLivres([]);
       } finally {
         setCarregandoSlots(false);
@@ -130,16 +157,24 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
     buscarSlotsDisponiveis();
   }, [selectedBarbeiro, selectedServico, dataSelecionada, editingAgendamento]);
 
-  const submeterAgendamento = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const limparFormulario = () => {
+    setEditingAgendamento(null);
+    setSelectedBarbeiro(null);
+    setSelectedServico(null);
+    setDataSelecionada('');
+    setSelectedHorario('');
+    setObservacoes('');
+  };
+
+  const submeterAgendamento = async () => {
     setError('');
-    setSuccess('');
 
     if (!selectedBarbeiro || !selectedServico || !dataSelecionada || !selectedHorario) {
-      setError('Por favor, selecione barbeiro, serviço, data e horário.');
+      setError('Selecione barbeiro, serviço, data e horário para confirmar.');
       return;
     }
 
+    setEnviando(true);
     try {
       const isEditing = !!editingAgendamento;
       const url = isEditing ? `/api/agendamentos/${editingAgendamento.id}` : '/api/agendamentos';
@@ -161,49 +196,30 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
       });
 
       const data = await res.json();
-
       if (!res.ok) {
-        throw new Error(data.error || 'Erro ao realizar agendamento.');
+        throw new Error(data.error || 'Erro ao realizar o agendamento.');
       }
 
-      setSuccess(isEditing ? 'Agendamento remarcado com sucesso!' : 'Agendamento confirmado com sucesso!');
-      
-      // Ativar lembrete de notificação simulado para o usuário
-      const agInfo = data.agendamento;
-      setNotificacaoAtiva({
-        servico: agInfo.servico.nome,
-        barbeiro: agInfo.barbeiro?.usuario?.nome || agInfo.barbeiro?.nome || selectedBarbeiro.nome,
-        data: dataSelecionada.split('-').reverse().join('/'),
+      setConfirmacao({
+        servico: selectedServico.nome,
+        barbeiro: selectedBarbeiro.nome,
+        data: formatarData(dataSelecionada),
         horario: selectedHorario,
-        canal: agInfo.cliente.telefone ? 'WhatsApp' : 'E-mail',
-        destinatario: agInfo.cliente.telefone || agInfo.cliente.email,
+        preco: selectedServico.preco,
+        remarcado: isEditing,
       });
 
-      // Resetar form e sair do modo edição
-      setEditingAgendamento(null);
-      setSelectedBarbeiro(null);
-      setSelectedServico(null);
-      setDataSelecionada('');
-      setSelectedHorario('');
-      setObservacoes('');
-
-      // Recarregar histórico
+      limparFormulario();
       carregarHistorico();
     } catch (err: any) {
-      setError(err.message || 'Erro ao processar agendamento.');
+      setError(err.message || 'Erro ao processar o agendamento.');
+    } finally {
+      setEnviando(false);
     }
   };
 
-  const cancelarEdicao = () => {
-    setEditingAgendamento(null);
-    setSelectedBarbeiro(null);
-    setSelectedServico(null);
-    setDataSelecionada('');
-    setSelectedHorario('');
-    setObservacoes('');
-  };
-
   const iniciarEdicao = (ag: Agendamento) => {
+    setConfirmacao(null);
     setEditingAgendamento(ag);
     const barb = barbeiros.find((b) => b.id === ag.barbeiroId) || null;
     setSelectedBarbeiro(barb);
@@ -216,6 +232,10 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
   };
 
   const cancelarMeuAgendamento = async (id: string) => {
+    if (!window.confirm('Tem certeza de que deseja cancelar este agendamento?')) {
+      return;
+    }
+    setError('');
     try {
       const res = await fetch(`/api/agendamentos/${id}/status`, {
         method: 'PUT',
@@ -228,215 +248,221 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
 
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Erro ao cancelar.');
+        setError(data.error || 'Erro ao cancelar o agendamento.');
         return;
       }
 
-      // Se cancelou o agendamento que estava sendo editado, limpa o form
       if (editingAgendamento?.id === id) {
-        cancelarEdicao();
+        limparFormulario();
       }
-
       carregarHistorico();
-    } catch (err) {
-      alert('Erro ao cancelar agendamento.');
+    } catch {
+      setError('Erro de conexão ao cancelar o agendamento.');
     }
   };
 
-  const hojeMinStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeLocal();
+  const ativos = meusAgendamentos.filter((a) => ['CONFIRMADO', 'PENDENTE'].includes(a.status) && a.data >= hojeStr);
+
+  const ehPassado = (ag: Agendamento) =>
+    ag.data < hojeStr || ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
 
   return (
-    <div className="space-y-6 selection:bg-orange-500 selection:text-black">
-      
-      {/* SELETOR DE ABAS */}
-      <div className="flex border-b border-[#222222] text-[10px] sm:text-xs gap-2">
+    <div className="space-y-6">
+
+      {/* Abas */}
+      <div className="flex border-b border-[#222222] text-[10px] sm:text-xs gap-1">
         <button
           onClick={() => setActiveTab('agendar')}
-          className={`py-3 px-5 font-black uppercase tracking-wider border-b-2 transition cursor-pointer ${
+          className={`py-3 px-5 font-black uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
             activeTab === 'agendar'
               ? 'border-orange-500 text-orange-500'
               : 'border-transparent text-neutral-500 hover:text-white'
           }`}
         >
-          {editingAgendamento ? 'Alterar Horário' : 'Novo Agendamento Online'}
+          {editingAgendamento ? 'Remarcar horário' : 'Novo agendamento'}
         </button>
         <button
           onClick={() => {
             setActiveTab('historico');
             carregarHistorico();
           }}
-          className={`py-3 px-5 font-black uppercase tracking-wider border-b-2 transition cursor-pointer ${
+          className={`py-3 px-5 font-black uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
             activeTab === 'historico'
               ? 'border-orange-500 text-orange-500'
               : 'border-transparent text-neutral-500 hover:text-white'
           }`}
         >
-          Meus Agendamentos ({meusAgendamentos.filter((a) => ['CONFIRMADO', 'PENDENTE'].includes(a.status)).length} Ativos)
+          Meus agendamentos ({ativos.length} ativos)
         </button>
       </div>
 
-      {/* AVISO DE EDIÇÃO ATIVA */}
+      {/* Aviso de remarcação em andamento */}
       {editingAgendamento && activeTab === 'agendar' && (
-        <div className="p-4 bg-orange-500/10 border border-orange-500/30 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-lg text-xs">
+        <div className="p-4 bg-orange-500/10 border border-orange-500/30 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 text-xs">
           <div className="space-y-1">
-            <span className="text-[8px] font-black text-orange-400 tracking-widest uppercase bg-orange-500/20 border border-orange-500/30 px-2 py-0.5 rounded">Rescheduling</span>
-            <p className="font-bold text-white">Você está remarcando uma reserva!</p>
+            <p className="font-bold text-white">Você está remarcando um horário.</p>
             <p className="text-neutral-400">
-              Horário original: <span className="font-mono text-orange-500 font-bold">{editingAgendamento.data.split('-').reverse().join('/')} às {editingAgendamento.horario}</span> com {editingAgendamento.barbeiro?.usuario?.nome || 'barbeiro'}.
+              Horário original:{' '}
+              <span className="text-orange-400 font-bold">
+                {formatarData(editingAgendamento.data)} às {editingAgendamento.horario}
+              </span>{' '}
+              com {editingAgendamento.barbeiro?.usuario?.nome || 'barbeiro'}.
             </p>
           </div>
-          <button
-            onClick={cancelarEdicao}
-            className="px-3.5 py-1.5 bg-[#1A1A1A] hover:bg-neutral-800 border border-[#262626] text-neutral-300 hover:text-white rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
-          >
-            Desistir de Alterar
-          </button>
+          <Button variant="secondary" size="sm" onClick={limparFormulario}>
+            Manter horário original
+          </Button>
         </div>
       )}
 
-      {/* MODAL SIMULADO DE NOTIFICAÇÃO */}
-      {notificacaoAtiva && (
-        <div className="p-4 bg-orange-950/20 border border-orange-500/30 rounded-xl flex items-start gap-4 shadow-lg transition duration-500 text-xs relative">
+      {/* Confirmação do agendamento realizado */}
+      {confirmacao && (
+        <div className="p-5 bg-emerald-950/20 border border-emerald-500/30 rounded-2xl flex items-start gap-4 text-xs relative">
           <button
-            onClick={() => setNotificacaoAtiva(null)}
-            className="absolute top-2.5 right-2.5 p-1 bg-[#1A1A1A] hover:bg-[#222222] border border-[#262626] text-neutral-400 hover:text-white rounded-xl cursor-pointer"
+            onClick={() => setConfirmacao(null)}
+            className="absolute top-3 right-3 p-1 text-neutral-500 hover:text-white transition cursor-pointer"
+            aria-label="Fechar confirmação"
           >
             <X className="h-3.5 w-3.5" />
           </button>
-          <div className="p-3 bg-[#1A1A1A] border border-[#262626] rounded-xl text-orange-500 shrink-0">
-            <BellRing className="h-5 w-5" />
+          <div className="p-3 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-emerald-400 shrink-0">
+            <CheckCircle2 className="h-5 w-5" />
           </div>
-          <div className="space-y-2 pr-6">
-            <span className="text-[8px] font-black text-orange-400 tracking-widest uppercase bg-orange-500/10 border border-orange-500/20 px-2 py-0.5 rounded">Notificação Coletivo</span>
-            <p className="font-bold text-white text-xs">Lembrete enviado via {notificacaoAtiva.canal} para {notificacaoAtiva.destinatario}</p>
-            <p className="text-neutral-350 leading-relaxed bg-[#121212] p-3 rounded-xl border border-[#222222]">
-              "Salve! Seu horário para o serviço <b>{notificacaoAtiva.servico}</b> com o barbeiro <b>{notificacaoAtiva.barbeiro}</b> está confirmado para o dia <b>{notificacaoAtiva.data}</b> às <b>{notificacaoAtiva.horario}</b>. Estaremos te aguardando!"
+          <div className="space-y-1.5 pr-6">
+            <p className="font-black text-emerald-400 uppercase tracking-wider text-[10px]">
+              {confirmacao.remarcado ? 'Horário remarcado' : 'Agendamento confirmado'}
+            </p>
+            <p className="text-white font-bold text-sm">
+              {confirmacao.servico} · {confirmacao.data} às {confirmacao.horario}
+            </p>
+            <p className="text-neutral-400 leading-relaxed">
+              Com <b className="text-neutral-200">{confirmacao.barbeiro}</b> ·{' '}
+              <span className="text-orange-400 font-bold">{formatarPreco(confirmacao.preco)}</span> no local.
+              Se precisar, você pode remarcar ou cancelar na aba <b>Meus agendamentos</b>.
             </p>
           </div>
         </div>
       )}
 
-      {/* ABA DE NOVO AGENDAMENTO */}
+      {/* Aba: novo agendamento */}
       {activeTab === 'agendar' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* PAINEL DE SELEÇÃO E CADASTRO */}
-          <div className="lg:col-span-2 bg-[#121212] border border-[#222222] rounded-xl p-5 shadow-lg space-y-6">
-            
-            {/* FEEDBACKS */}
-            {error && (
-              <div className="p-3 bg-red-950/20 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-                {error}
-              </div>
-            )}
-            {success && (
-              <div className="p-3 bg-orange-950/20 border border-orange-500/30 rounded-xl text-orange-400 text-xs font-black uppercase tracking-wider">
-                {success}
-              </div>
-            )}
 
-            {/* PASSO 1: ESCOLHER BARBEIRO */}
+          {/* Wizard */}
+          <Card className="lg:col-span-2 space-y-6">
+            {error && <Alert tipo="erro" onClose={() => setError('')}>{error}</Alert>}
+
+            {/* Passo 1: barbeiro */}
             <div className="space-y-4 text-xs">
-              <h4 className="font-black text-white flex items-center gap-2 uppercase tracking-widest text-[10px]">
-                <span className="h-6 w-6 bg-[#1A1A1A] border border-[#262626] rounded-xl flex items-center justify-center text-[10px] text-orange-500 font-black">1</span>
-                Selecione o Barbeiro
-              </h4>
+              <PassoTitulo numero={1}>Escolha o barbeiro</PassoTitulo>
               {loading ? (
-                <div className="text-neutral-500 italic">Buscando profissionais...</div>
+                <Loading label="Buscando profissionais..." />
               ) : barbeiros.length === 0 ? (
-                <div className="text-neutral-500 italic">Nenhum barbeiro ativo disponível no momento.</div>
+                <EmptyState
+                  icon={User}
+                  title="Nenhum barbeiro disponível"
+                  description="A equipe ainda não foi cadastrada. Tente novamente mais tarde."
+                />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {barbeiros.map((b) => (
-                    <div
+                    <button
                       key={b.id}
+                      type="button"
                       onClick={() => {
                         setSelectedBarbeiro(b);
-                        setSelectedServico(null); // Resetar serviço pois muda por barbeiro
+                        setSelectedServico(null); // serviços variam por barbeiro
                       }}
-                      className={`p-4 rounded-xl border cursor-pointer transition flex items-center gap-4 ${
+                      className={`p-4 rounded-xl border cursor-pointer transition-colors flex items-center gap-4 text-left ${
                         selectedBarbeiro?.id === b.id
                           ? 'bg-[#1A1A1A] border-orange-500 shadow-lg shadow-orange-500/5'
-                          : 'bg-[#1A1A1A]/50 border-[#222222] hover:border-orange-500/20'
+                          : 'bg-[#1A1A1A]/50 border-[#222222] hover:border-orange-500/25'
                       }`}
                     >
-                      <div className="h-10 w-10 bg-[#121212] border border-[#262626] rounded-full flex items-center justify-center text-orange-500 font-black text-sm shadow-sm">
+                      <div className="h-10 w-10 bg-[#121212] border border-[#262626] rounded-full flex items-center justify-center text-orange-500 font-black text-sm shrink-0">
                         {b.nome[0].toUpperCase()}
                       </div>
-                      <div className="space-y-0.5">
-                        <h5 className="font-black text-white">{b.nome}</h5>
-                        <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider">Profissional Coletivo</p>
+                      <div className="space-y-0.5 min-w-0">
+                        <h5 className="font-bold text-white truncate">{b.nome}</h5>
+                        <p className="text-[10px] text-neutral-500 font-semibold">
+                          {b.servicos.length > 0
+                            ? `${b.servicos.length} serviço${b.servicos.length === 1 ? '' : 's'}`
+                            : 'Sem serviços vinculados'}
+                        </p>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
             </div>
 
-            {/* PASSO 2: ESCOLHER SERVIÇO */}
+            {/* Passo 2: serviço */}
             {selectedBarbeiro && (
               <div className="space-y-4 text-xs border-t border-[#222222] pt-5">
-                <h4 className="font-black text-white flex items-center gap-2 uppercase tracking-widest text-[10px]">
-                  <span className="h-6 w-6 bg-[#1A1A1A] border border-[#262626] rounded-xl flex items-center justify-center text-[10px] text-orange-500 font-black">2</span>
-                  Selecione o Serviço com {selectedBarbeiro.nome}
-                </h4>
+                <PassoTitulo numero={2}>Escolha o serviço</PassoTitulo>
                 {selectedBarbeiro.servicos.length === 0 ? (
-                  <p className="text-neutral-500 italic">Este barbeiro ainda não tem serviços vinculados.</p>
+                  <p className="text-neutral-500">
+                    {selectedBarbeiro.nome} ainda não tem serviços vinculados. Escolha outro barbeiro.
+                  </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {selectedBarbeiro.servicos.map((s) => (
-                      <div
+                      <button
                         key={s.id}
+                        type="button"
                         onClick={() => setSelectedServico(s)}
-                        className={`p-4 rounded-xl border cursor-pointer transition flex justify-between items-center ${
+                        className={`p-4 rounded-xl border cursor-pointer transition-colors flex justify-between items-center gap-3 text-left ${
                           selectedServico?.id === s.id
-                            ? 'bg-[#1A1A1A] border-orange-500 text-orange-400 shadow-lg shadow-orange-500/5'
-                            : 'bg-[#1A1A1A]/50 border-[#222222] hover:border-orange-500/20 text-neutral-300'
+                            ? 'bg-[#1A1A1A] border-orange-500 shadow-lg shadow-orange-500/5'
+                            : 'bg-[#1A1A1A]/50 border-[#222222] hover:border-orange-500/25'
                         }`}
                       >
-                        <div>
-                          <p className="font-black text-white">{s.nome}</p>
-                          <p className="text-[10px] text-neutral-400 font-sans font-semibold mt-1">⏱ {s.duracao} min</p>
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate">{s.nome}</p>
+                          <p className="text-[10px] text-neutral-500 font-semibold mt-1 flex items-center gap-1">
+                            <Clock className="h-3 w-3" /> {s.duracao} min
+                          </p>
                         </div>
-                        <span className="font-sans text-xs font-black text-orange-500">R$ {s.preco.toFixed(2)}</span>
-                      </div>
+                        <span className="text-xs font-black text-orange-500 shrink-0">{formatarPreco(s.preco)}</span>
+                      </button>
                     ))}
                   </div>
                 )}
               </div>
             )}
 
-            {/* PASSO 3: ESCOLHER DATA E HORÁRIO */}
+            {/* Passo 3: data e horário */}
             {selectedServico && selectedBarbeiro && (
               <div className="space-y-4 border-t border-[#222222] pt-5 text-xs">
-                <h4 className="font-black text-white flex items-center gap-2 uppercase tracking-widest text-[10px]">
-                  <span className="h-6 w-6 bg-[#1A1A1A] border border-[#262626] rounded-xl flex items-center justify-center text-[10px] text-orange-500 font-black">3</span>
-                  Selecione a Data
-                </h4>
+                <PassoTitulo numero={3}>Escolha a data e o horário</PassoTitulo>
 
-                <div className="flex items-center gap-2 bg-[#1A1A1A] px-3.5 py-2.5 rounded-xl border border-[#262626] text-xs w-full sm:w-1/2 shadow-lg focus-within:border-orange-500 transition">
-                  <Calendar className="h-4 w-4 text-orange-500" />
+                <div className="flex items-center gap-2 bg-[#1A1A1A] px-3.5 py-2.5 rounded-xl border border-[#262626] text-xs w-full sm:w-64 focus-within:border-orange-500 transition-colors">
+                  <Calendar className="h-4 w-4 text-orange-500 shrink-0" />
                   <input
                     type="date"
                     value={dataSelecionada}
-                    min={hojeMinStr}
+                    min={hojeStr}
                     onChange={(e) => setDataSelecionada(e.target.value)}
-                    className="bg-transparent focus:outline-none text-white w-full font-mono font-bold cursor-pointer"
+                    className="bg-transparent focus:outline-none text-white w-full font-semibold cursor-pointer"
+                    aria-label="Data do agendamento"
                   />
                 </div>
 
                 {dataSelecionada && (
-                  <div className="space-y-4">
-                    <h5 className="font-black text-white flex items-center gap-1.5 uppercase tracking-widest text-[9px]">
-                      <Clock className="h-4 w-4 text-orange-500" /> Horários livres ({dataSelecionada.split('-').reverse().join('/')})
+                  <div className="space-y-3">
+                    <h5 className="font-bold text-neutral-400 flex items-center gap-1.5 uppercase tracking-widest text-[9px]">
+                      <Clock className="h-3.5 w-3.5 text-orange-500" /> Horários livres em {formatarData(dataSelecionada)}
                     </h5>
 
                     {carregandoSlots ? (
-                      <p className="text-neutral-500 font-semibold italic">Calculando horários livres na agenda...</p>
+                      <Loading label="Consultando a agenda..." />
                     ) : slotsLivres.length === 0 ? (
-                      <div className="p-4 bg-[#1A1A1A] border border-[#222222] text-neutral-400 text-center rounded-xl font-bold">
-                        Nenhum slot disponível encontrado para esta data. Selecione outro dia útil (segunda a sábado, respeitando a escala do barbeiro).
-                      </div>
+                      <EmptyState
+                        icon={Clock}
+                        title="Sem horários livres nesta data"
+                        description="Escolha outro dia — a grade respeita a escala e os compromissos do barbeiro."
+                      />
                     ) : (
                       <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
                         {slotsLivres.map((slot) => (
@@ -444,10 +470,10 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
                             key={slot}
                             type="button"
                             onClick={() => setSelectedHorario(slot)}
-                            className={`p-3 rounded-xl border font-mono text-center font-bold text-xs transition cursor-pointer ${
+                            className={`py-2.5 rounded-lg border font-display text-center font-bold text-xs transition-all cursor-pointer ${
                               selectedHorario === slot
-                                ? 'bg-orange-500 border-orange-500 text-black scale-105 shadow-lg shadow-orange-500/10 font-black'
-                                : 'bg-[#1A1A1A] border-[#222222] hover:border-orange-500/30 text-neutral-300'
+                                ? 'bg-orange-500 border-orange-500 text-black shadow-lg shadow-orange-500/15 scale-[1.04]'
+                                : 'bg-[#1A1A1A] border-[#242424] hover:border-orange-500/40 text-neutral-300 hover:text-white'
                             }`}
                           >
                             {slot}
@@ -460,260 +486,206 @@ export default function AgendamentoOnline({ token }: AgendamentoOnlineProps) {
               </div>
             )}
 
-            {/* PASSO 4: OBSERVAÇÕES E CONFIRMAR */}
+            {/* Passo 4: observações e confirmação */}
             {selectedHorario && (
               <div className="space-y-4 border-t border-[#222222] pt-5 text-xs">
-                <h4 className="font-black text-white flex items-center gap-2 uppercase tracking-widest text-[10px]">
-                  <span className="h-6 w-6 bg-[#1A1A1A] border border-[#262626] rounded-xl flex items-center justify-center text-[10px] text-orange-500 font-black">4</span>
-                  Instruções ou Observações
-                </h4>
-                <div className="flex gap-3 bg-[#1A1A1A] border border-[#262626] rounded-xl p-3.5 shadow-lg focus-within:border-orange-500 transition">
-                  <MessageSquare className="h-4 w-4 text-neutral-500 shrink-0 mt-1" />
+                <PassoTitulo numero={4}>Alguma observação? (opcional)</PassoTitulo>
+                <div className="flex gap-3 bg-[#1A1A1A] border border-[#262626] rounded-xl p-3.5 focus-within:border-orange-500 transition-colors">
+                  <MessageSquare className="h-4 w-4 text-neutral-500 shrink-0 mt-0.5" />
                   <textarea
                     value={observacoes}
                     onChange={(e) => setObservacoes(e.target.value)}
-                    placeholder="Precisa de algum detalhe no corte? Deixe suas especificações aqui..."
+                    placeholder="Ex.: máquina 1 nas laterais, tesoura em cima..."
                     rows={2}
                     className="w-full bg-transparent focus:outline-none text-white resize-none text-xs placeholder:text-neutral-600 font-semibold"
                   />
                 </div>
 
-                <div className="pt-2">
-                  <button
-                    onClick={submeterAgendamento}
-                    className="w-full py-3.5 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-black font-black uppercase tracking-widest text-xs rounded-xl transition duration-200 flex items-center justify-center gap-2 shadow-lg shadow-orange-500/10 cursor-pointer"
-                  >
-                    <Check className="h-4 w-4 stroke-[3px]" /> {editingAgendamento ? 'Confirmar Alterações de Horário' : 'Finalizar Agendamento no Coletivo'}
-                  </button>
-                </div>
+                <Button
+                  icon={Check}
+                  loading={enviando}
+                  onClick={submeterAgendamento}
+                  className="w-full py-3.5 tracking-widest"
+                >
+                  {editingAgendamento ? 'Confirmar remarcação' : 'Confirmar agendamento'}
+                </Button>
               </div>
             )}
-          </div>
+          </Card>
 
-          {/* SIDEBAR COM O RESUMO GERAL */}
-          <div className="bg-[#121212] border border-[#222222] rounded-xl p-5 shadow-lg h-fit space-y-4 text-xs">
-            <h4 className="font-black text-white flex items-center gap-1.5 uppercase tracking-widest text-[10px]">
-              <Sparkles className="h-4 w-4 text-orange-500" />
-              Resumo do Atendimento
-            </h4>
+          {/* Resumo */}
+          <Card className="h-fit space-y-4 text-xs lg:sticky lg:top-32">
+            <CardHeader icon={Scissors} title="Resumo do atendimento" className="mb-0" />
 
-            <div className="space-y-3.5 bg-[#1A1A1A] p-4 rounded-xl border border-[#222222] shadow-sm text-[10px]">
-              <div className="flex justify-between border-b border-[#222222] pb-2 text-neutral-400 font-bold uppercase tracking-wider">
-                <span>Barbeiro</span>
-                <span className="font-black text-white">{selectedBarbeiro?.nome || '—'}</span>
-              </div>
-              <div className="flex justify-between border-b border-[#222222] pb-2 text-neutral-400 font-bold uppercase tracking-wider">
-                <span>Serviço</span>
-                <span className="font-black text-white">{selectedServico?.nome || '—'}</span>
-              </div>
-              <div className="flex justify-between border-b border-[#222222] pb-2 text-neutral-400 font-bold uppercase tracking-wider">
-                <span>Duração</span>
-                <span className="font-black text-neutral-300 font-sans">{selectedServico ? `${selectedServico.duracao} min` : '—'}</span>
-              </div>
-              <div className="flex justify-between border-b border-[#222222] pb-2 text-neutral-400 font-bold uppercase tracking-wider">
-                <span>Data</span>
-                <span className="font-black text-neutral-300 font-sans">
-                  {dataSelecionada ? dataSelecionada.split('-').reverse().join('/') : '—'}
+            <div className="space-y-3 text-[11px]">
+              {[
+                { rotulo: 'Barbeiro', valor: selectedBarbeiro?.nome },
+                { rotulo: 'Serviço', valor: selectedServico?.nome },
+                { rotulo: 'Duração', valor: selectedServico ? `${selectedServico.duracao} min` : undefined },
+                { rotulo: 'Data', valor: dataSelecionada ? formatarData(dataSelecionada) : undefined },
+                { rotulo: 'Horário', valor: selectedHorario || undefined },
+              ].map(({ rotulo, valor }) => (
+                <div key={rotulo} className="flex justify-between items-baseline gap-3 border-b border-[#1E1E1E] pb-2.5">
+                  <span className="text-neutral-500 font-bold uppercase tracking-wider text-[9px]">{rotulo}</span>
+                  <span className={`font-bold text-right ${valor ? 'text-white' : 'text-neutral-600'}`}>
+                    {valor || '—'}
+                  </span>
+                </div>
+              ))}
+              <div className="flex justify-between items-baseline pt-1">
+                <span className="font-black text-white uppercase tracking-widest text-[10px]">Total</span>
+                <span className="font-black text-orange-500 font-display text-lg">
+                  {selectedServico ? formatarPreco(selectedServico.preco) : 'R$ 0,00'}
                 </span>
               </div>
-              <div className="flex justify-between border-b border-[#222222] pb-2 text-neutral-400 font-bold uppercase tracking-wider">
-                <span>Horário</span>
-                <span className="font-black text-neutral-300 font-sans">{selectedHorario || '—'}</span>
-              </div>
-              <div className="flex justify-between pt-1.5 text-xs">
-                <span className="font-black text-white uppercase tracking-widest">Preço</span>
-                <span className="font-black text-orange-500 font-sans text-base">R$ {selectedServico ? selectedServico.preco.toFixed(2) : '0,00'}</span>
-              </div>
             </div>
 
-            <div className="bg-[#1A1A1A] border border-[#222222] rounded-xl p-3.5 text-[9px] text-neutral-500 leading-relaxed font-bold uppercase tracking-wider">
-              *Nota: Cancelamentos podem ser realizados a qualquer momento através do seu histórico de agendamentos.
-            </div>
-          </div>
+            <p className="text-[10px] text-neutral-500 leading-relaxed border-t border-[#1E1E1E] pt-3.5">
+              O pagamento é feito na barbearia. Você pode remarcar ou cancelar a qualquer momento
+              pela aba Meus agendamentos.
+            </p>
+          </Card>
         </div>
       )}
 
-      {/* ABA DE MEU HISTÓRICO DE AGENDAMENTOS */}
+      {/* Aba: meus agendamentos */}
       {activeTab === 'historico' && (
-        <div className="bg-[#121212] border border-[#222222] rounded-xl p-5 shadow-lg space-y-4">
-          <div className="flex justify-between items-center border-b border-[#222222] pb-3">
-            <h4 className="font-black text-white text-xs flex items-center gap-2 uppercase tracking-widest">
-              <Clock className="h-4 w-4 text-orange-500" />
-              Sua Agenda Pessoal
-            </h4>
-            <button
-              onClick={carregarHistorico}
-              className="p-2 bg-[#1A1A1A] hover:bg-[#222222] rounded-xl border border-[#262626] text-neutral-400 hover:text-orange-500 transition shadow-sm cursor-pointer"
-              title="Recarregar"
-            >
-              <RefreshCw className="h-4 w-4" />
-            </button>
-          </div>
+        <Card>
+          <CardHeader
+            icon={Clock}
+            title="Meus agendamentos"
+            action={
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={RefreshCw}
+                onClick={carregarHistorico}
+                title="Recarregar"
+                aria-label="Recarregar"
+              />
+            }
+          />
+
+          {error && <Alert tipo="erro" onClose={() => setError('')}>{error}</Alert>}
 
           {carregandoHistorico ? (
-            <div className="text-center py-12 text-neutral-500 text-xs flex justify-center items-center gap-2 font-semibold">
-              <RefreshCw className="animate-spin h-4 w-4 text-orange-500" /> Buscando histórico...
-            </div>
+            <Loading label="Buscando seus agendamentos..." />
           ) : meusAgendamentos.length === 0 ? (
-            <div className="text-center py-12 text-neutral-500 text-xs italic">
-              Você ainda não realizou nenhum agendamento.
-            </div>
-          ) : (() => {
-            const hojeStr = new Date().toISOString().split('T')[0];
-            
-            const countFuturos = meusAgendamentos.filter(ag => {
-              const isPast = ag.data < hojeStr || ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
-              return !isPast;
-            }).length;
-
-            const countPassados = meusAgendamentos.filter(ag => {
-              const isPast = ag.data < hojeStr || ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
-              return isPast;
-            }).length;
-
-            const agendamentosFiltrados = meusAgendamentos.filter((ag) => {
-              const isPast = ag.data < hojeStr || ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
-              if (filterHistorico === 'futuros') {
-                return !isPast;
+            <EmptyState
+              icon={Calendar}
+              title="Você ainda não tem agendamentos"
+              description="Marque seu primeiro horário na aba Novo agendamento."
+              action={
+                <Button variant="secondary" size="sm" icon={Calendar} onClick={() => setActiveTab('agendar')}>
+                  Agendar agora
+                </Button>
               }
-              if (filterHistorico === 'passados') {
-                return isPast;
-              }
-              return true;
-            });
+            />
+          ) : (
+            (() => {
+              const countFuturos = meusAgendamentos.filter((ag) => !ehPassado(ag)).length;
+              const countPassados = meusAgendamentos.length - countFuturos;
 
-            return (
-              <div className="space-y-4">
-                {/* SUB-TABS INTERNAS DO CLIENTE */}
-                <div className="flex border-b border-[#222222] text-[10px] sm:text-xs gap-1.5 pb-2">
-                  <button
-                    onClick={() => setFilterHistorico('todos')}
-                    className={`py-2 px-3 font-black uppercase tracking-wider border-b-2 transition cursor-pointer ${
-                      filterHistorico === 'todos'
-                        ? 'border-orange-500 text-white'
-                        : 'border-transparent text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Todos ({meusAgendamentos.length})
-                  </button>
-                  <button
-                    onClick={() => setFilterHistorico('futuros')}
-                    className={`py-2 px-3 font-black uppercase tracking-wider border-b-2 transition cursor-pointer ${
-                      filterHistorico === 'futuros'
-                        ? 'border-orange-500 text-white'
-                        : 'border-transparent text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Próximos ({countFuturos})
-                  </button>
-                  <button
-                    onClick={() => setFilterHistorico('passados')}
-                    className={`py-2 px-3 font-black uppercase tracking-wider border-b-2 transition cursor-pointer ${
-                      filterHistorico === 'passados'
-                        ? 'border-orange-500 text-white'
-                        : 'border-transparent text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Histórico Passado ({countPassados})
-                  </button>
+              const agendamentosFiltrados = meusAgendamentos.filter((ag) => {
+                if (filterHistorico === 'futuros') return !ehPassado(ag);
+                if (filterHistorico === 'passados') return ehPassado(ag);
+                return true;
+              });
+
+              const subTabs = [
+                { id: 'todos' as const, label: `Todos (${meusAgendamentos.length})` },
+                { id: 'futuros' as const, label: `Próximos (${countFuturos})` },
+                { id: 'passados' as const, label: `Anteriores (${countPassados})` },
+              ];
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex border-b border-[#222222] text-[10px] gap-1">
+                    {subTabs.map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setFilterHistorico(tab.id)}
+                        className={`py-2 px-3.5 font-black uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
+                          filterHistorico === tab.id
+                            ? 'border-orange-500 text-white'
+                            : 'border-transparent text-neutral-500 hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {agendamentosFiltrados.length === 0 ? (
+                    <EmptyState
+                      icon={Calendar}
+                      title="Nada por aqui"
+                      description="Nenhum agendamento neste período."
+                    />
+                  ) : (
+                    <div className="space-y-3 text-xs">
+                      {agendamentosFiltrados.map((ag) => {
+                        const passado = ehPassado(ag);
+                        const ativo = ['CONFIRMADO', 'PENDENTE'].includes(ag.status) && !passado;
+
+                        return (
+                          <div
+                            key={ag.id}
+                            className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+                              ag.status === 'CANCELADO'
+                                ? 'bg-[#1A1A1A]/20 border-[#222222] opacity-45'
+                                : passado
+                                ? 'bg-[#1A1A1A]/40 border-[#222222] opacity-75'
+                                : 'bg-[#1A1A1A] border-[#242424] hover:border-orange-500/25'
+                            }`}
+                          >
+                            <div className="flex items-start gap-4 min-w-0">
+                              <div className="bg-[#121212] border border-[#262626] text-orange-500 font-display font-bold text-center px-4 py-2.5 rounded-xl shrink-0">
+                                <span className="block text-base leading-none">{ag.horario}</span>
+                                <span className="block text-[8px] text-neutral-500 uppercase tracking-widest mt-1.5">
+                                  {formatarData(ag.data)}
+                                </span>
+                              </div>
+
+                              <div className="space-y-1.5 min-w-0">
+                                <h5 className="font-bold text-white text-sm">{ag.servico.nome}</h5>
+                                <p className="text-[11px] text-neutral-400 font-semibold">
+                                  com <b className="text-neutral-200">{ag.barbeiro.usuario.nome}</b>
+                                </p>
+                                <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                                  <span className="text-neutral-400 font-semibold">{ag.servico.duracao} min</span>
+                                  <span className="text-neutral-600">·</span>
+                                  <span className="text-orange-500 font-black">
+                                    {formatarPreco(ag.precoPago || ag.servico.preco || 0)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 shrink-0 self-end md:self-center">
+                              <StatusBadge status={ag.status} />
+                              {ativo && (
+                                <div className="flex gap-2">
+                                  <Button variant="secondary" size="sm" onClick={() => iniciarEdicao(ag)}>
+                                    Remarcar
+                                  </Button>
+                                  <Button variant="danger" size="sm" onClick={() => cancelarMeuAgendamento(ag.id)}>
+                                    Cancelar
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-
-                {agendamentosFiltrados.length === 0 ? (
-                  <div className="text-center py-10 text-neutral-500 text-xs italic">
-                    Nenhum agendamento encontrado para o período selecionado ({filterHistorico === 'futuros' ? 'Próximos' : filterHistorico === 'passados' ? 'Histórico Passado' : 'Todos'}).
-                  </div>
-                ) : (
-                  <div className="space-y-3 text-xs">
-                    {agendamentosFiltrados.map((ag) => {
-                      const dataFormatada = ag.data.split('-').reverse().join('/');
-                      const isPast = ag.data < hojeStr || ['CONCLUIDO', 'CANCELADO', 'FALTOU'].includes(ag.status);
-                      const ativo = ['CONFIRMADO', 'PENDENTE'].includes(ag.status) && !isPast;
-
-                      return (
-                        <div
-                          key={ag.id}
-                          className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 transition ${
-                            ag.status === 'CONCLUIDO'
-                              ? 'bg-[#1A1A1A]/40 border-[#222222] opacity-70'
-                              : ag.status === 'CANCELADO'
-                              ? 'bg-[#1A1A1A]/20 border-[#222222] opacity-40 line-through'
-                              : isPast
-                              ? 'bg-[#1A1A1A]/30 border-[#222222] opacity-60'
-                              : 'bg-[#1A1A1A] border-[#222222] hover:border-orange-500/20 shadow-md'
-                          }`}
-                        >
-                          
-                          {/* Info Horário e Detalhes */}
-                          <div className="flex items-start gap-4">
-                            <div className="bg-[#121212] border border-[#262626] text-orange-500 font-mono font-black text-center px-4 py-2.5 rounded-xl shrink-0 shadow-sm">
-                              <span className="block text-sm">{ag.horario}</span>
-                              <span className="block text-[8px] text-neutral-500 uppercase tracking-widest mt-0.5">{dataFormatada}</span>
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <h5 className="font-bold text-white text-xs">{ag.servico.nome}</h5>
-                              <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider">Profissional: <b>{ag.barbeiro.usuario.nome}</b></p>
-                              <div className="flex items-center gap-3 pt-1">
-                                <span className="text-[10px] text-neutral-400 font-sans font-semibold">⏱ {ag.servico.duracao} min</span>
-                                <span className="text-neutral-600">•</span>
-                                <span className="text-[10px] text-orange-500 font-black font-sans">R$ {ag.servico.preco.toFixed(2)}</span>
-                                {isPast && ag.status === 'CONCLUIDO' && (
-                                  <>
-                                    <span className="text-neutral-600">•</span>
-                                    <span className="text-[8px] bg-orange-500/10 text-orange-400 px-1.5 py-0.5 rounded font-black uppercase tracking-widest">Realizado</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Status e Ações */}
-                          <div className="flex items-center gap-3 shrink-0 self-end md:self-center">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border ${
-                                ag.status === 'CONCLUIDO'
-                                  ? 'bg-orange-500/15 text-orange-400 border-orange-500/30'
-                                  : ag.status === 'CONFIRMADO'
-                                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                  : ag.status === 'PENDENTE'
-                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                  : ag.status === 'FALTOU'
-                                  ? 'bg-rose-950/20 text-rose-400 border-rose-500/20'
-                                  : 'bg-red-500/10 text-red-400 border-red-500/20'
-                              }`}
-                            >
-                              {ag.status}
-                            </span>
-
-                            {ativo && (
-                              <div className="flex gap-2">
-                                <button
-                                  onClick={() => iniciarEdicao(ag)}
-                                  className="px-3 py-1.5 bg-[#121212] hover:bg-orange-500/10 border border-orange-500/20 text-orange-400 hover:text-orange-300 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
-                                >
-                                  Alterar
-                                </button>
-                                <button
-                                  onClick={() => cancelarMeuAgendamento(ag.id)}
-                                  className="px-3 py-1.5 bg-[#121212] hover:bg-red-500/10 border border-red-500/20 text-red-400 hover:text-red-350 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
-                                >
-                                  Desmarcar
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-        </div>
+              );
+            })()
+          )}
+        </Card>
       )}
-
     </div>
   );
 }
