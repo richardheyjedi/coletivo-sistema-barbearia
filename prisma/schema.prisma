@@ -1,0 +1,92 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model Usuario {
+  id           String          @id @default(uuid())
+  nome         String
+  email        String          @unique
+  senha        String
+  telefone     String?
+  role         String          // ADMIN, BARBEIRO, CLIENTE
+  criadoEm     DateTime        @default(now())
+  
+  // Relações
+  barbeiroPerfil BarbeiroPerfil?
+  agendamentos   Agendamento[]   @relation("ClienteAgendamentos")
+}
+
+model BarbeiroPerfil {
+  id               String            @id @default(uuid())
+  usuarioId        String            @unique
+  usuario          Usuario           @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  ativo            Boolean           @default(true)
+  
+  // Relações
+  servicos         Servico[]         @relation("BarbeiroServicos")
+  horariosTrabalho HorarioTrabalho[]
+  bloqueios        BloqueioHorario[]
+  agendamentos     Agendamento[]     @relation("BarbeiroAgendamentos")
+}
+
+model Servico {
+  id        String   @id @default(uuid())
+  nome      String
+  duracao   Int      // duração em minutos (Ex: 30, 45, 60)
+  preco     Float
+  ativo     Boolean  @default(true)
+  criadoEm  DateTime @default(now())
+  
+  // Relações
+  barbeiros    BarbeiroPerfil[] @relation("BarbeiroServicos")
+  agendamentos Agendamento[]
+}
+
+model HorarioTrabalho {
+  id               String         @id @default(uuid())
+  barbeiroId       String
+  barbeiro         BarbeiroPerfil @relation(fields: [barbeiroId], references: [id], onDelete: Cascade)
+  diaSemana        Int            // 0 = Domingo, 1 = Segunda, 2 = Terça, 3 = Quarta, 4 = Quinta, 5 = Sexta, 6 = Sábado
+  horaInicio       String         // formato HH:MM
+  horaFim          String         // formato HH:MM
+  horaAlmocoInicio String?        // formato HH:MM (opcional)
+  horaAlmocoFim    String?        // formato HH:MM (opcional)
+  ativo            Boolean        @default(true)
+
+  @@unique([barbeiroId, diaSemana])
+}
+
+model BloqueioHorario {
+  id         String         @id @default(uuid())
+  barbeiroId String
+  barbeiro   BarbeiroPerfil @relation(fields: [barbeiroId], references: [id], onDelete: Cascade)
+  data       String         // formato YYYY-MM-DD
+  oDiaTodo   Boolean        @default(true)
+  horaInicio String?        // formato HH:MM (se oDiaTodo for false)
+  horaFim    String?        // formato HH:MM (se oDiaTodo for false)
+  motivo     String?
+}
+
+model Agendamento {
+  id          String         @id @default(uuid())
+  clienteId   String
+  cliente     Usuario        @relation("ClienteAgendamentos", fields: [clienteId], references: [id], onDelete: Cascade)
+  barbeiroId  String
+  barbeiro    BarbeiroPerfil @relation("BarbeiroAgendamentos", fields: [barbeiroId], references: [id], onDelete: Cascade)
+  servicoId   String
+  servico     Servico        @relation(fields: [servicoId], references: [id], onDelete: Cascade)
+  data        String         // formato YYYY-MM-DD
+  horario     String         // formato HH:MM
+  status      String         // PENDENTE, CONFIRMADO, CONCLUIDO, CANCELADO, FALTOU
+  precoPago   Float?
+  observacoes String?
+  criadoEm    DateTime       @default(now())
+}

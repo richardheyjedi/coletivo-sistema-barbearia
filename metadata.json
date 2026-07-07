@@ -1,0 +1,6 @@
+{
+  "name": "Coletivo",
+  "description": "Sistema completo de gestão para a barbearia Coletivo com estética street wear refinada, agendamento online e painéis inteligentes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
