@@ -3,8 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { prisma } from '../db';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secreto-barbearia-2026';
+import { JWT_SECRET } from '../config';
+import { AuthenticatedRequest } from '../middlewares/auth';
 
 // Validação com Zod para Registro
 const RegistroSchema = z.object({
@@ -18,6 +18,12 @@ const RegistroSchema = z.object({
 const LoginSchema = z.object({
   email: z.string().email('E-mail inválido'),
   senha: z.string().min(1, 'Senha obrigatória'),
+});
+
+// Validação com Zod para Troca de Senha
+const AlterarSenhaSchema = z.object({
+  senhaAtual: z.string().min(1, 'Informe a senha atual'),
+  novaSenha: z.string().min(6, 'A nova senha deve ter pelo menos 6 caracteres'),
 });
 
 export async function registrarCliente(req: Request, res: Response): Promise<void> {
@@ -136,5 +142,39 @@ export async function login(req: Request, res: Response): Promise<void> {
     });
   } catch (error) {
      res.status(500).json({ error: 'Erro interno ao realizar login.' });
+  }
+}
+
+export async function alterarSenha(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    const parseResult = AlterarSenhaSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      res.status(400).json({ error: parseResult.error.issues[0].message });
+      return;
+    }
+
+    const { senhaAtual, novaSenha } = parseResult.data;
+    const usuario = await prisma.usuario.findUnique({ where: { id: req.user!.id } });
+
+    if (!usuario) {
+      res.status(404).json({ error: 'Usuário não encontrado.' });
+      return;
+    }
+
+    const senhaCorreta = await bcrypt.compare(senhaAtual, usuario.senha);
+    if (!senhaCorreta) {
+      res.status(401).json({ error: 'Senha atual incorreta.' });
+      return;
+    }
+
+    const senhaHash = await bcrypt.hash(novaSenha, 10);
+    await prisma.usuario.update({
+      where: { id: usuario.id },
+      data: { senha: senhaHash },
+    });
+
+    res.json({ message: 'Senha alterada com sucesso!' });
+  } catch (error) {
+    res.status(500).json({ error: 'Erro interno ao alterar a senha.' });
   }
 }

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { registrarCliente, login } from '../controllers/authController';
+import { registrarCliente, login, alterarSenha } from '../controllers/authController';
 import {
   listarServicos,
   criarServico,
@@ -28,10 +28,11 @@ import { autenticar, requerRole } from '../middlewares/auth';
 const router = Router();
 
 // ==========================================
-// ROUAS DE AUTENTICAÇÃO
+// ROTAS DE AUTENTICAÇÃO
 // ==========================================
 router.post('/auth/registrar', registrarCliente);
 router.post('/auth/login', login);
+router.put('/auth/senha', autenticar, alterarSenha);
 
 // ==========================================
 // ROTAS DE SERVIÇOS

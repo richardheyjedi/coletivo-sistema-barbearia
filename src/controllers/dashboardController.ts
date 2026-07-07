@@ -2,17 +2,21 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { timeToMinutes } from '../services/slotService';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { hojeLocal } from '../utils/data';
 
 /**
- * Retorna as estatísticas consolidadas para o painel administrativo.
+ * Retorna as estatísticas consolidadas do mês corrente para o painel administrativo.
  */
 export async function obterDashboard(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    const hojeStr = new Date().toISOString().split('T')[0];
+    const hojeStr = hojeLocal();
     const mesAtualPrefixo = hojeStr.substring(0, 7); // "YYYY-MM"
 
-    // 1. Buscar todos os agendamentos relevantes (não cancelados) para as métricas
-    const todosAgendamentos = await prisma.agendamento.findMany({
+    // 1. Buscar apenas os agendamentos do mês corrente para as métricas
+    const agendamentosMes = await prisma.agendamento.findMany({
+      where: {
+        data: { startsWith: mesAtualPrefixo },
+      },
       include: {
         servico: true,
         barbeiro: {
@@ -23,9 +27,7 @@ export async function obterDashboard(req: AuthenticatedRequest, res: Response): 
       },
     });
 
-    // Filtros de faturamento
-    const agendamentosHoje = todosAgendamentos.filter((a) => a.data === hojeStr);
-    const agendamentosMes = todosAgendamentos.filter((a) => a.data.startsWith(mesAtualPrefixo));
+    const agendamentosHoje = agendamentosMes.filter((a) => a.data === hojeStr);
 
     // Faturamento do Dia (Apenas Concluídos)
     const faturamentoDia = agendamentosHoje
@@ -48,7 +50,7 @@ export async function obterDashboard(req: AuthenticatedRequest, res: Response): 
 
     // 2. Serviços mais vendidos
     const servicosMap: Record<string, { nome: string; quantidade: number; faturamento: number }> = {};
-    todosAgendamentos
+    agendamentosMes
       .filter((a) => ['CONFIRMADO', 'CONCLUIDO'].includes(a.status))
       .forEach((a) => {
         const id = a.servicoId;
@@ -135,7 +137,7 @@ export async function obterDashboard(req: AuthenticatedRequest, res: Response): 
       FALTOU: 0,
     };
 
-    todosAgendamentos.forEach((a) => {
+    agendamentosMes.forEach((a) => {
       const s = a.status as keyof typeof statusContagem;
       if (statusContagem[s] !== undefined) {
         statusContagem[s] += 1;
@@ -152,7 +154,7 @@ export async function obterDashboard(req: AuthenticatedRequest, res: Response): 
       servicosMaisVendidos,
       taxaOcupacaoBarbeiros,
       statusContagem,
-      totalAgendamentos: todosAgendamentos.length,
+      totalAgendamentos: agendamentosMes.length,
     });
   } catch (error) {
      res.status(500).json({ error: 'Erro ao compilar dados do dashboard.' });

@@ -1,8 +1,9 @@
 import { Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../db';
-import { obterSlotsLivres } from '../services/slotService';
+import { obterSlotsLivres, timeToMinutes } from '../services/slotService';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { hojeLocal } from '../utils/data';
 
 const CriarAgendamentoSchema = z.object({
   barbeiroId: z.string().uuid('ID do barbeiro inválido'),
@@ -48,7 +49,11 @@ export async function buscarSlots(req: AuthenticatedRequest, res: Response): Pro
 
      res.json({ data: String(data), slots });
   } catch (error: any) {
-     res.status(500).json({ error: error.message || 'Erro ao buscar slots livres.' });
+    if (error?.message?.includes('não encontrado')) {
+      res.status(404).json({ error: error.message });
+      return;
+    }
+    res.status(500).json({ error: 'Erro ao buscar slots livres.' });
   }
 }
 
@@ -67,8 +72,7 @@ export async function criarAgendamento(req: AuthenticatedRequest, res: Response)
     const clienteId = req.user!.id;
 
     // 1. Verificar se a data é no passado
-    const hojeStr = new Date().toISOString().split('T')[0];
-    if (data < hojeStr) {
+    if (data < hojeLocal()) {
        res.status(400).json({ error: 'Não é permitido agendar em datas passadas.' });
        return;
     }
@@ -89,42 +93,68 @@ export async function criarAgendamento(req: AuthenticatedRequest, res: Response)
        return;
     }
 
-    // 4. Criar o agendamento
-    const agendamento = await prisma.agendamento.create({
-      data: {
-        clienteId,
-        barbeiroId,
-        servicoId,
-        data,
-        horario,
-        status: 'CONFIRMADO', // Agendamento confirmado por padrão
-        precoPago: servico.preco, // Registrar preço do serviço no agendamento
-        observacoes,
-      },
-      include: {
-        barbeiro: {
-          include: {
-            usuario: { select: { nome: true } },
-          },
-        },
-        servico: true,
-        cliente: { select: { nome: true, email: true, telefone: true } },
-      },
-    });
+    // 4. Criar o agendamento em transação, re-checando conflito para impedir
+    // que duas reservas simultâneas ocupem o mesmo horário.
+    const inicioNovo = timeToMinutes(horario);
+    const fimNovo = inicioNovo + servico.duracao;
 
-    // 5. STUB DE NOTIFICAÇÃO (Simulação de Envio de Lembrete por E-mail/WhatsApp)
-    console.log(`\n======================================================`);
-    console.log(`[NOTIFICAÇÃO/LEMBRETE - SUCESSO DE AGENDAMENTO]`);
-    console.log(`Destinatário: ${agendamento.cliente.nome} (${agendamento.cliente.email || 'WhatsApp: ' + agendamento.cliente.telefone})`);
-    console.log(`Mensagem: Olá, ${agendamento.cliente.nome}! Seu agendamento para o serviço "${agendamento.servico.nome}" com o barbeiro ${agendamento.barbeiro.usuario.nome} em ${data} às ${horario} está CONFIRMADO. Esperamos você lá!`);
-    console.log(`======================================================\n`);
+    const agendamento = await prisma.$transaction(async (tx) => {
+      const concorrentes = await tx.agendamento.findMany({
+        where: {
+          barbeiroId,
+          data,
+          status: { in: ['PENDENTE', 'CONFIRMADO', 'CONCLUIDO'] },
+        },
+        include: { servico: { select: { duracao: true } } },
+      });
+
+      const conflito = concorrentes.some((ag) => {
+        const inicio = timeToMinutes(ag.horario);
+        const fim = inicio + ag.servico.duracao;
+        return Math.max(inicioNovo, inicio) < Math.min(fimNovo, fim);
+      });
+
+      if (conflito) {
+        throw new Error('SLOT_OCUPADO');
+      }
+
+      return tx.agendamento.create({
+        data: {
+          clienteId,
+          barbeiroId,
+          servicoId,
+          data,
+          horario,
+          status: 'CONFIRMADO', // Agendamento confirmado por padrão
+          precoPago: servico.preco, // Registrar preço do serviço no agendamento
+          observacoes,
+        },
+        include: {
+          barbeiro: {
+            include: {
+              usuario: { select: { nome: true } },
+            },
+          },
+          servico: true,
+          cliente: { select: { nome: true, email: true, telefone: true } },
+        },
+      });
+    });
 
      res.status(201).json({
       message: 'Agendamento realizado com sucesso!',
       agendamento,
     });
   } catch (error: any) {
-     res.status(500).json({ error: error.message || 'Erro ao criar agendamento.' });
+    if (error?.message === 'SLOT_OCUPADO') {
+      res.status(409).json({ error: 'O horário selecionado acabou de ser reservado por outra pessoa. Escolha outro.' });
+      return;
+    }
+    if (error?.message?.includes('não encontrado')) {
+      res.status(404).json({ error: error.message });
+      return;
+    }
+    res.status(500).json({ error: 'Erro ao criar agendamento.' });
   }
 }
 
@@ -208,13 +238,6 @@ export async function alterarStatus(req: AuthenticatedRequest, res: Response): P
     // Buscar agendamento existente
     const agendamento = await prisma.agendamento.findUnique({
       where: { id },
-      include: {
-        cliente: true,
-        barbeiro: {
-          include: { usuario: true },
-        },
-        servico: true,
-      },
     });
 
     if (!agendamento) {
@@ -246,15 +269,6 @@ export async function alterarStatus(req: AuthenticatedRequest, res: Response): P
       where: { id },
       data: { status },
     });
-
-    // Se o status mudou para CANCELADO ou CONCLUIDO, podemos simular notificações
-    if (status === 'CANCELADO' || status === 'CONFIRMADO') {
-      console.log(`\n======================================================`);
-      console.log(`[NOTIFICAÇÃO/LEMBRETE - ATUALIZAÇÃO DE STATUS]`);
-      console.log(`Destinatário: ${agendamento.cliente.nome} (${agendamento.cliente.email || 'WhatsApp: ' + agendamento.cliente.telefone})`);
-      console.log(`Mensagem: Olá, ${agendamento.cliente.nome}! O status do seu agendamento para o serviço "${agendamento.servico.nome}" mudou para ${status}.`);
-      console.log(`======================================================\n`);
-    }
 
      res.json({
       message: `Status do agendamento alterado para ${status}!`,
@@ -316,8 +330,7 @@ export async function atualizarAgendamento(req: AuthenticatedRequest, res: Respo
 
     if (barbeiroId || servicoId || data || horario) {
       // Verificar se a data é no passado
-      const hojeStr = new Date().toISOString().split('T')[0];
-      if (finalData < hojeStr) {
+      if (finalData < hojeLocal()) {
          res.status(400).json({ error: 'Não é permitido agendar em datas passadas.' });
          return;
       }

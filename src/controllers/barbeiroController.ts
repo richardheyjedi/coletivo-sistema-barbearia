@@ -15,22 +15,50 @@ const VincularServicosSchema = z.object({
   servicoIds: z.array(z.string()).min(1, 'Selecione pelo menos um serviço'),
 });
 
-const HorarioTrabalhoSchema = z.object({
-  diaSemana: z.number().min(0).max(6),
-  horaInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido'),
-  horaFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido'),
-  horaAlmocoInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
-  horaAlmocoFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
-  ativo: z.boolean().default(true),
-});
+const HorarioTrabalhoSchema = z
+  .object({
+    diaSemana: z.number().min(0).max(6),
+    horaInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido'),
+    horaFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido'),
+    horaAlmocoInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
+    horaAlmocoFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
+    ativo: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    if (val.horaFim <= val.horaInicio) {
+      ctx.addIssue({ code: 'custom', message: 'O fim do expediente deve ser depois do início.' });
+    }
+    const temInicioAlmoco = !!val.horaAlmocoInicio;
+    const temFimAlmoco = !!val.horaAlmocoFim;
+    if (temInicioAlmoco !== temFimAlmoco) {
+      ctx.addIssue({ code: 'custom', message: 'Informe início e fim do almoço (ou deixe ambos vazios).' });
+    } else if (temInicioAlmoco && temFimAlmoco) {
+      if (val.horaAlmocoFim! <= val.horaAlmocoInicio!) {
+        ctx.addIssue({ code: 'custom', message: 'O fim do almoço deve ser depois do início.' });
+      }
+      if (val.horaAlmocoInicio! < val.horaInicio || val.horaAlmocoFim! > val.horaFim) {
+        ctx.addIssue({ code: 'custom', message: 'O almoço deve estar dentro do expediente.' });
+      }
+    }
+  });
 
-const BloqueioHorarioSchema = z.object({
-  data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD inválido'),
-  oDiaTodo: z.boolean().default(true),
-  horaInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
-  horaFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
-  motivo: z.string().optional().nullable(),
-});
+const BloqueioHorarioSchema = z
+  .object({
+    data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD inválido'),
+    oDiaTodo: z.boolean().default(true),
+    horaInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
+    horaFim: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:MM inválido').optional().nullable(),
+    motivo: z.string().optional().nullable(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.oDiaTodo) {
+      if (!val.horaInicio || !val.horaFim) {
+        ctx.addIssue({ code: 'custom', message: 'Bloqueio parcial exige hora de início e de fim.' });
+      } else if (val.horaFim <= val.horaInicio) {
+        ctx.addIssue({ code: 'custom', message: 'A hora final do bloqueio deve ser depois da inicial.' });
+      }
+    }
+  });
 
 /**
  * Listar todos os barbeiros ativos com seus serviços e horários.
@@ -179,6 +207,15 @@ export async function vincularServicos(req: AuthenticatedRequest, res: Response)
     }
 
     const { servicoIds } = parseResult.data;
+
+    // Garantir que todos os serviços informados existem
+    const existentes = await prisma.servico.count({
+      where: { id: { in: servicoIds } },
+    });
+    if (existentes !== servicoIds.length) {
+       res.status(400).json({ error: 'Um ou mais serviços informados não existem.' });
+       return;
+    }
 
     // Atualizar relação
     const perfilAtualizado = await prisma.barbeiroPerfil.update({

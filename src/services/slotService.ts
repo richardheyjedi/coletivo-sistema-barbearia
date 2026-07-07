@@ -1,4 +1,5 @@
 import { prisma } from '../db';
+import { hojeLocal, horaLocal } from '../utils/data';
 
 /**
  * Converte uma string de hora (ex: "09:30") para minutos desde a meia-noite.
@@ -34,7 +35,7 @@ export async function obterSlotsLivres(
   clienteHora?: string  // formato HH:MM
 ): Promise<string[]> {
   // 1. Validar se a data é no passado
-  const hojeStr = clienteData || new Date().toISOString().split('T')[0];
+  const hojeStr = clienteData || hojeLocal();
   if (dataStr < hojeStr) {
     return [];
   }
@@ -129,15 +130,13 @@ export async function obterSlotsLivres(
   let limiteInicioMinutos = expedienteInicio;
 
   if (clienteData && clienteHora && dataStr === clienteData) {
-    const [cHours, cMins] = clienteHora.split(':').map(Number);
-    const clienteMinutos = cHours * 60 + cMins;
+    const clienteMinutos = timeToMinutes(clienteHora);
     if (clienteMinutos > limiteInicioMinutos) {
       // Começa no próximo slot múltiplo de 15 minutos após agora (com 15 min de folga)
       limiteInicioMinutos = Math.ceil((clienteMinutos + 15) / passo) * passo;
     }
-  } else if (!clienteData && dataStr === new Date().toISOString().split('T')[0]) {
-    const agora = new Date();
-    const horaAtualMinutos = agora.getHours() * 60 + agora.getMinutes();
+  } else if (!clienteData && dataStr === hojeLocal()) {
+    const horaAtualMinutos = timeToMinutes(horaLocal());
     if (horaAtualMinutos > limiteInicioMinutos) {
       limiteInicioMinutos = Math.ceil((horaAtualMinutos + 15) / passo) * passo;
     }
